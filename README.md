@@ -103,6 +103,7 @@ The `.bashrc` file defines aliases, functions, and environment variables to enha
 
 - **Aliases**: Shortcuts for common commands (e.g., `alias cp='cp -i'`)
 - **Functions**: Custom functions for tasks like extracting archives and copying files with progress
+- **Unprivileged Wireshark capture on Linux**: When `sg` and Wireshark are installed, typing `wireshark` invokes `sg wireshark -c "wireshark"`. This activates the `wireshark` group for the process without running the Qt GUI with `sudo`. The user must already be a member of the `wireshark` group.
 
 ### `starship.toml`
 
