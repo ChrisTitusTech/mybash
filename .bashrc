@@ -220,7 +220,14 @@ alias cls='clear'
 # Launch the Wireshark GUI unprivileged while activating the capture group.
 # This avoids running the Qt application with sudo in Wayland sessions.
 if [ "$_bashrc_os" = "Linux" ] && command -v sg >/dev/null 2>&1 && command -v wireshark >/dev/null 2>&1; then
-	alias wireshark='sg wireshark -c "wireshark"'
+	wireshark() {
+		local _wireshark_arg _wireshark_command='wireshark'
+		for _wireshark_arg in "$@"; do
+			_wireshark_arg=${_wireshark_arg//\'/\'"\'"\'}
+			_wireshark_command+=" '$_wireshark_arg'"
+		done
+		sg wireshark -c "$_wireshark_command"
+	}
 fi
 
 if command -v trash-put >/dev/null 2>&1; then
