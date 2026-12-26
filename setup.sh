@@ -112,7 +112,7 @@ install_dependencies_macos() {
 
 	print_colored "$YELLOW" "Installing macOS dependencies with Homebrew..."
 	prepare_bash_completion_macos
-	brew_install_missing bash bash-completion@2 bat tree multitail fastfetch neovim trash fzf zoxide starship
+	brew_install_missing bash bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship
 	brew_install_cask_if_available font-meslo-lg-nerd-font
 }
 
@@ -141,24 +141,24 @@ ensure_homebrew_bash_macos() {
 
 install_dependencies_linux() {
 	if command_exists nala; then
-		sudo_cmd nala install -y bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz-utils
+		sudo_cmd nala install -y bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz-utils
 	elif command_exists apt-get; then
 		sudo_cmd apt-get update
-		sudo_cmd apt-get install -y bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz-utils
+		sudo_cmd apt-get install -y bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz-utils
 	elif command_exists dnf; then
-		sudo_cmd dnf install -y bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
+		sudo_cmd dnf install -y bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
 	elif command_exists yum; then
-		sudo_cmd yum install -y bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
+		sudo_cmd yum install -y bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
 	elif command_exists pacman; then
-		sudo_cmd pacman -S --needed bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
+		sudo_cmd pacman -S --needed bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
 	elif command_exists zypper; then
-		sudo_cmd zypper install -y bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
+		sudo_cmd zypper install -y bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
 	elif command_exists emerge; then
-		sudo_cmd emerge --ask=n app-shells/bash-completion sys-apps/bat app-text/tree app-text/multitail app-misc/fastfetch app-editors/neovim app-misc/trash-cli app-shells/fzf app-shells/zoxide net-misc/curl media-libs/fontconfig app-arch/tar app-arch/xz-utils
+		sudo_cmd emerge --ask=n app-shells/bash-completion app-text/tree app-text/multitail app-misc/fastfetch app-editors/neovim app-misc/trash-cli app-shells/fzf app-shells/zoxide net-misc/curl media-libs/fontconfig app-arch/tar app-arch/xz-utils
 	elif command_exists xbps-install; then
-		sudo_cmd xbps-install -Sy bash-completion bat tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
+		sudo_cmd xbps-install -Sy bash-completion tree multitail fastfetch neovim trash-cli fzf zoxide curl fontconfig tar xz
 	elif command_exists nix-env; then
-		nix-env -iA nixpkgs.bash-completion nixpkgs.bat nixpkgs.tree nixpkgs.multitail nixpkgs.fastfetch nixpkgs.neovim nixpkgs.trash-cli nixpkgs.fzf nixpkgs.zoxide nixpkgs.curl nixpkgs.fontconfig nixpkgs.gnutar nixpkgs.xz
+		nix-env -iA nixpkgs.bash-completion nixpkgs.tree nixpkgs.multitail nixpkgs.fastfetch nixpkgs.neovim nixpkgs.trash-cli nixpkgs.fzf nixpkgs.zoxide nixpkgs.curl nixpkgs.fontconfig nixpkgs.gnutar nixpkgs.xz
 	else
 		print_colored "$RED" "Can't find a supported package manager."
 		return 1
