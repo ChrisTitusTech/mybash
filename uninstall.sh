@@ -185,11 +185,18 @@ run_privileged() {
 }
 
 uninstall_dependencies() {
+	brew_manifest="$MYBASHDIR/installed-brew-formulae"
 	if [ -z "$PACKAGER" ]; then
+		if [ "$OS_NAME" != Darwin ] && [ -f "$brew_manifest" ]; then
+			KEEP_BREW_MANIFEST=1
+		fi
 		return 0
 	fi
 
 	if [ "$PACKAGER" != "brew" ] && is_immutable_linux; then
+		if [ -f "$brew_manifest" ]; then
+			KEEP_BREW_MANIFEST=1
+		fi
 		print_colored "$YELLOW" "Immutable Linux detected; skipping system package removal."
 		return 0
 	fi
@@ -198,7 +205,6 @@ uninstall_dependencies() {
 
 	print_colored "$YELLOW" "Uninstalling dependencies..."
 	if [ "$PACKAGER" = "brew" ]; then
-		brew_manifest="$MYBASHDIR/installed-brew-formulae"
 		if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
 			if [ "$OS_NAME" != Darwin ] && [ -f "$brew_manifest" ]; then
 				KEEP_BREW_MANIFEST=1
@@ -254,7 +260,7 @@ uninstall_dependencies() {
 				if ! "$BREW_BIN" list --formula "$rec_formula" >/dev/null 2>&1; then
 					continue
 				fi
-				if ! "$BREW_BIN" uninstall --ignore-dependencies "$rec_formula"; then
+				if ! "$BREW_BIN" uninstall "$rec_formula"; then
 					printf '%s\n' "$line" >>"$remaining_manifest"
 					print_colored "$YELLOW" "Failed to uninstall Homebrew formula '$rec_formula'; keeping record for retry."
 				fi
@@ -322,6 +328,10 @@ uninstall_starship_and_fzf() {
 	fi
 
 	if [ -d "$USER_HOME/.fzf" ]; then
+		if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+			print_colored "$YELLOW" "Skipping fzf uninstall script while running as root; rerun without sudo to remove ~/.fzf."
+			return 0
+		fi
 		print_colored "$YELLOW" "Uninstalling fzf..."
 		"$USER_HOME/.fzf/uninstall" || true
 		rm -rf "$USER_HOME/.fzf"

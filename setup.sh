@@ -299,11 +299,16 @@ brew_install_missing() {
 		# shellcheck disable=SC2086
 		"$brew_bin" install $brew_missing || brew_rc=$?
 		if [ "$OS_NAME" = Linux ] && [ -n "$brew_prefix" ]; then
+			record_rc=0
 			for formula in $brew_missing; do
 				if "$brew_bin" list --formula "$formula" >/dev/null 2>&1; then
-					record_installed_brew_formula "$brew_prefix" "$formula"
+					record_installed_brew_formula "$brew_prefix" "$formula" || {
+						record_rc=$?
+						print_colored "$YELLOW" "Warning: failed to record '$formula' in $MYBASHDIR/installed-brew-formulae."
+					}
 				fi
 			done
+			[ "$brew_rc" -ne 0 ] || brew_rc=$record_rc
 		fi
 		return "$brew_rc"
 	fi
