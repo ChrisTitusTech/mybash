@@ -68,6 +68,7 @@ is_mount_ro() {
 	[ -r /proc/mounts ] || return 1
 	awk -v target="$target_mount" '
 		$2 == target {
+			found = 0
 			split($4, opts, ",")
 			for (i in opts) {
 				if (opts[i] == "ro") {
@@ -97,7 +98,7 @@ is_immutable_linux() {
 		;;
 	esac
 
-	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command_exists transactional-update || command_exists abroot; then
+	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command_exists abroot; then
 		return 0
 	fi
 
@@ -199,6 +200,7 @@ map_linux_dep_pkg() {
 	brew)
 		case $dep in
 		bash-completion) printf '%s' bash-completion@2 ;;
+		tar) printf '%s' gnu-tar ;;
 		*) printf '%s' "$dep" ;;
 		esac
 		;;
@@ -270,16 +272,17 @@ ensure_homebrew_macos() {
 }
 
 brew_install_missing() {
-	missing=
+	brew_bin=$(find_brew 2>/dev/null || echo brew)
+	brew_missing=
 	for formula in "$@"; do
-		if ! brew list --formula "$formula" >/dev/null 2>&1; then
-			missing="${missing:+$missing }$formula"
+		if ! "$brew_bin" list --formula "$formula" >/dev/null 2>&1; then
+			brew_missing="${brew_missing:+$brew_missing }$formula"
 		fi
 	done
 
-	if [ -n "$missing" ]; then
+	if [ -n "$brew_missing" ]; then
 		# shellcheck disable=SC2086
-		brew install $missing
+		"$brew_bin" install $brew_missing
 	fi
 }
 
@@ -300,11 +303,11 @@ prepare_bash_completion_macos() {
 }
 
 install_dependencies_macos() {
-	ensure_homebrew_macos
+	ensure_homebrew_macos || return $?
 
 	print_colored "$YELLOW" "Installing macOS dependencies with Homebrew..."
-	prepare_bash_completion_macos
-	brew_install_missing bash bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship
+	prepare_bash_completion_macos || return $?
+	brew_install_missing bash bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship || return $?
 	brew_install_cask_if_available font-meslo-lg-nerd-font
 }
 
@@ -376,7 +379,7 @@ install_dependencies_linux() {
 	elif command_exists apt-get; then
 		# shellcheck disable=SC2086
 		pkgs=$(map_linux_deps_pkgs apt-get $missing)
-		sudo_cmd apt-get update
+		sudo_cmd apt-get update || return $?
 		# shellcheck disable=SC2086
 		sudo_cmd apt-get install -y $pkgs
 	elif command_exists dnf; then
@@ -654,7 +657,7 @@ ensure_bash_profile_brew_shellenv() {
 
 install_configs() {
 	mkdir -p "$MYBASHDIR"
-	resolved_mybashdir=$(cd -- "$MYBASHDIR" && pwd -P)
+	resolved_mybashdir=$(unset CDPATH && cd -- "$MYBASHDIR" && pwd -P)
 	if [ "$SCRIPT_DIR" != "$resolved_mybashdir" ]; then
 		cp -p "$SCRIPT_DIR/.bashrc" "$MYBASHDIR/.bashrc"
 		cp -p "$SCRIPT_DIR/starship.toml" "$MYBASHDIR/starship.toml"

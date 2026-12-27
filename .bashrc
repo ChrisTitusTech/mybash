@@ -35,6 +35,8 @@ if [[ $iatest -gt 0 ]]; then
 	for _bash_completion in \
 		/opt/homebrew/etc/profile.d/bash_completion.sh \
 		/usr/local/etc/profile.d/bash_completion.sh \
+		/home/linuxbrew/.linuxbrew/etc/profile.d/bash_completion.sh \
+		"$HOME/.linuxbrew/etc/profile.d/bash_completion.sh" \
 		/usr/share/bash-completion/bash_completion \
 		/etc/bash_completion; do
 		if [ -f "$_bash_completion" ]; then
@@ -257,7 +259,7 @@ alias bd='cd "$OLDPWD"'
 if [ -x /bin/rm ]; then
 	_bashrc_rm=/bin/rm
 else
-	_bashrc_rm=$(command -v rm 2>/dev/null || echo rm)
+	_bashrc_rm=$(type -P rm 2>/dev/null || echo rm)
 fi
 if "$_bashrc_rm" --recursive --force --verbose --one-file-system -- /tmp/.bashrc-rm-test-noop >/dev/null 2>&1; then
 	# shellcheck disable=SC2139
@@ -307,7 +309,7 @@ alias p="ps aux | grep "
 if [ -x /bin/ps ]; then
 	alias topcpu="/bin/ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
 else
-	alias topcpu="ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
+	alias topcpu="command ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
 fi
 
 # Search files in the current folder
@@ -600,8 +602,8 @@ distribution() {
 }
 
 _bashrc_find_brew() {
-	if command -v brew >/dev/null 2>&1; then
-		command -v brew
+	if type -P brew >/dev/null 2>&1; then
+		type -P brew
 	elif [ -x /opt/homebrew/bin/brew ]; then
 		printf '%s\n' /opt/homebrew/bin/brew
 	elif [ -x /usr/local/bin/brew ]; then
@@ -617,25 +619,42 @@ _bashrc_find_brew() {
 
 _bashrc_is_immutable_linux() {
 	[ "$_bashrc_os" = "Linux" ] || return 1
-	local ID="" VARIANT_ID=""
+	local os_id="" os_variant=""
 	if [ -r /etc/os-release ]; then
-		# shellcheck source=/dev/null
-		source /etc/os-release
+		os_id=$(
+			ID=""
+			# shellcheck source=/dev/null
+			source /etc/os-release
+			printf '%s\n' "$ID"
+		)
+		os_variant=$(
+			VARIANT_ID=""
+			# shellcheck source=/dev/null
+			source /etc/os-release
+			printf '%s\n' "$VARIANT_ID"
+		)
 	fi
-	case $ID in
+	case $os_id in
 	steamos | nixos | chimeraos | bazzite | bluefin | aurora | silverblue | kinoite | opensuse-microos | opensuse-aeon | opensuse-kalpa | vanilla)
 		return 0
 		;;
 	esac
-	case $VARIANT_ID in
+	case $os_variant in
 	silverblue | kinoite | sway-atomic | budgie-atomic | cosmic-atomic | coreos | iot | steamdeck)
 		return 0
 		;;
 	esac
-	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command -v transactional-update >/dev/null 2>&1 || command -v abroot >/dev/null 2>&1; then
+	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command -v abroot >/dev/null 2>&1; then
 		return 0
 	fi
-	if [ -r /proc/mounts ] && awk '$2 == "/" || $2 == "/usr" { split($4, o, ","); for (i in o) if (o[i] == "ro") f = 1 } END { exit(f ? 0 : 1) }' /proc/mounts; then
+	if [ -r /proc/mounts ] && awk '
+		$2 == "/" || $2 == "/usr" {
+			ro[$2] = 0
+			split($4, o, ",")
+			for (i in o) if (o[i] == "ro") ro[$2] = 1
+		}
+		END { exit((ro["/"] || ro["/usr"]) ? 0 : 1) }
+	' /proc/mounts; then
 		return 0
 	fi
 	return 1
@@ -964,7 +983,7 @@ fi
 export PATH
 
 # Optional machine-specific overrides (preserved across mybash updates)
-if [ -f "$HOME/.bashrc.local" ]; then
+if [ -f "$HOME/.bashrc.local" ] && [ -r "$HOME/.bashrc.local" ]; then
 	# shellcheck source=/dev/null
 	. "$HOME/.bashrc.local"
 fi

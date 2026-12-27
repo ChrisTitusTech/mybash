@@ -79,6 +79,7 @@ is_mount_ro() {
 	[ -r /proc/mounts ] || return 1
 	awk -v target="$target_mount" '
 		$2 == target {
+			found = 0
 			split($4, opts, ",")
 			for (i in opts) {
 				if (opts[i] == "ro") {
@@ -108,7 +109,7 @@ is_immutable_linux() {
 		;;
 	esac
 
-	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command_exists transactional-update || command_exists abroot; then
+	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command_exists abroot; then
 		return 0
 	fi
 
@@ -120,20 +121,21 @@ is_immutable_linux() {
 }
 
 determine_package_manager() {
-	BREW_BIN=$(find_brew 2>/dev/null || true)
-	if [ -n "$BREW_BIN" ]; then
-		PACKAGER="brew"
-		printf "Using brew (%s)\n" "$BREW_BIN"
-		return 0
+	if [ "$OS_NAME" = Darwin ] || is_immutable_linux; then
+		BREW_BIN=$(find_brew 2>/dev/null || true)
+		if [ -n "$BREW_BIN" ]; then
+			PACKAGER="brew"
+			printf "Using brew (%s)\n" "$BREW_BIN"
+			return 0
+		fi
+		if is_immutable_linux; then
+			print_colored "$YELLOW" "Immutable Linux detected without Homebrew; skipping system package removal."
+			PACKAGER=""
+			return 0
+		fi
 	fi
 
-	if is_immutable_linux; then
-		print_colored "$YELLOW" "Immutable Linux detected without Homebrew; skipping system package removal."
-		PACKAGER=""
-		return 0
-	fi
-
-	PACKAGEMANAGER='nala apt-get apt dnf yum pacman zypper emerge xbps-install nix-env'
+	PACKAGEMANAGER='nala apt-get apt dnf yum pacman zypper emerge xbps-install'
 	for pgm in ${PACKAGEMANAGER}; do
 		if command_exists "$pgm"; then
 			PACKAGER="$pgm"
@@ -141,6 +143,20 @@ determine_package_manager() {
 			break
 		fi
 	done
+
+	if [ -z "$PACKAGER" ]; then
+		BREW_BIN=$(find_brew 2>/dev/null || true)
+		if [ -n "$BREW_BIN" ]; then
+			PACKAGER="brew"
+			printf "Using brew (%s)\n" "$BREW_BIN"
+			return 0
+		fi
+		if command_exists nix-env; then
+			PACKAGER="nix-env"
+			printf "Using nix-env\n"
+			return 0
+		fi
+	fi
 
 	if [ -z "$PACKAGER" ]; then
 		print_colored "$YELLOW" "Can't find a supported package manager; skipping dependency removal."
@@ -181,6 +197,10 @@ uninstall_dependencies() {
 
 	print_colored "$YELLOW" "Uninstalling dependencies..."
 	if [ "$PACKAGER" = "brew" ]; then
+		if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+			print_colored "$YELLOW" "Skipping Homebrew package removal while running as root; rerun without sudo to uninstall Homebrew packages."
+			return 0
+		fi
 		if [ "$OS_NAME" = Darwin ]; then
 			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship"
 		else
