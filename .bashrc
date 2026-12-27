@@ -254,11 +254,19 @@ alias .....='cd ../../../..'
 alias bd='cd "$OLDPWD"'
 
 # Remove a directory and all files
-if /bin/rm --recursive --force --verbose --one-file-system -- /tmp/.bashrc-rm-test-noop >/dev/null 2>&1; then
-	alias rmd='/bin/rm --recursive --force --verbose --one-file-system --'
+if [ -x /bin/rm ]; then
+	_bashrc_rm=/bin/rm
 else
-	alias rmd='/bin/rm -rfv --'
+	_bashrc_rm=$(command -v rm 2>/dev/null || echo rm)
 fi
+if "$_bashrc_rm" --recursive --force --verbose --one-file-system -- /tmp/.bashrc-rm-test-noop >/dev/null 2>&1; then
+	# shellcheck disable=SC2139
+	alias rmd="$_bashrc_rm --recursive --force --verbose --one-file-system --"
+else
+	# shellcheck disable=SC2139
+	alias rmd="$_bashrc_rm -rfv --"
+fi
+unset _bashrc_rm
 
 # Alias's for multiple directory listing commands
 alias la='ls -Alh' # show hidden files
@@ -296,7 +304,11 @@ alias h="history | grep "
 
 # Search running processes
 alias p="ps aux | grep "
-alias topcpu="/bin/ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
+if [ -x /bin/ps ]; then
+	alias topcpu="/bin/ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
+else
+	alias topcpu="ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10"
+fi
 
 # Search files in the current folder
 alias f="find . | grep "
@@ -522,6 +534,7 @@ pwdtail() {
 # Show the current distribution
 distribution() {
 	local dtype="unknown" # Default to unknown
+	local ID="" ID_LIKE="" VARIANT_ID=""
 
 	case $_bashrc_os in
 	Darwin)
@@ -550,6 +563,9 @@ distribution() {
 				;;
 			slackware)
 				dtype="slackware"
+				;;
+			nixos)
+				dtype="nixos"
 				;;
 			*)
 				if [ -n "$ID_LIKE" ]; then
@@ -581,6 +597,48 @@ distribution() {
 	esac
 
 	echo "$dtype"
+}
+
+_bashrc_find_brew() {
+	if command -v brew >/dev/null 2>&1; then
+		command -v brew
+	elif [ -x /opt/homebrew/bin/brew ]; then
+		printf '%s\n' /opt/homebrew/bin/brew
+	elif [ -x /usr/local/bin/brew ]; then
+		printf '%s\n' /usr/local/bin/brew
+	elif [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+		printf '%s\n' /home/linuxbrew/.linuxbrew/bin/brew
+	elif [ -x "$HOME/.linuxbrew/bin/brew" ]; then
+		printf '%s\n' "$HOME/.linuxbrew/bin/brew"
+	else
+		return 1
+	fi
+}
+
+_bashrc_is_immutable_linux() {
+	[ "$_bashrc_os" = "Linux" ] || return 1
+	local ID="" VARIANT_ID=""
+	if [ -r /etc/os-release ]; then
+		# shellcheck source=/dev/null
+		source /etc/os-release
+	fi
+	case $ID in
+	steamos | nixos | chimeraos | bazzite | bluefin | aurora | silverblue | kinoite | opensuse-microos | opensuse-aeon | opensuse-kalpa | vanilla)
+		return 0
+		;;
+	esac
+	case $VARIANT_ID in
+	silverblue | kinoite | sway-atomic | budgie-atomic | cosmic-atomic | coreos | iot | steamdeck)
+		return 0
+		;;
+	esac
+	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command -v transactional-update >/dev/null 2>&1 || command -v abroot >/dev/null 2>&1; then
+		return 0
+	fi
+	if [ -r /proc/mounts ] && awk '$2 == "/" || $2 == "/usr" { split($4, o, ","); for (i in o) if (o[i] == "ro") f = 1 } END { exit(f ? 0 : 1) }' /proc/mounts; then
+		return 0
+	fi
+	return 1
 }
 
 # Show the current version of the operating system
@@ -629,8 +687,44 @@ ver() {
 
 # Automatically install the needed support files for this .bashrc file
 install_bashrc_support() {
-	local dtype
+	local dtype brew_bin
 	dtype=$(distribution)
+
+	if [ "$_bashrc_os" = "Linux" ] && _bashrc_is_immutable_linux; then
+		brew_bin=$(_bashrc_find_brew 2>/dev/null || true)
+		if [ -n "$brew_bin" ]; then
+			local -a brew_missing=()
+			command -v multitail >/dev/null 2>&1 || brew_missing+=(multitail)
+			command -v tree >/dev/null 2>&1 || brew_missing+=(tree)
+			command -v zoxide >/dev/null 2>&1 || brew_missing+=(zoxide)
+			command -v trash-put >/dev/null 2>&1 || brew_missing+=(trash-cli)
+			command -v fzf >/dev/null 2>&1 || brew_missing+=(fzf)
+			command -v fastfetch >/dev/null 2>&1 || brew_missing+=(fastfetch)
+			if [ ! -f /usr/share/bash-completion/bash_completion ] &&
+				[ ! -f /etc/bash_completion ] &&
+				[ ! -f /home/linuxbrew/.linuxbrew/etc/profile.d/bash_completion.sh ] &&
+				[ ! -f "$HOME/.linuxbrew/etc/profile.d/bash_completion.sh" ]; then
+				brew_missing+=(bash-completion@2)
+			fi
+			if [ "${#brew_missing[@]}" -eq 0 ]; then
+				echo "All support tools are already available."
+				return 0
+			fi
+			"$brew_bin" install "${brew_missing[@]}"
+			return $?
+		fi
+		echo "Immutable Linux detected; skipping system package manager."
+		if command -v rpm-ostree >/dev/null 2>&1 || [ -e /run/ostree-booted ]; then
+			echo "Install support tools with Homebrew (recommended), distrobox, or rpm-ostree install."
+		elif command -v transactional-update >/dev/null 2>&1; then
+			echo "Install support tools with Homebrew (recommended), distrobox, or transactional-update pkg install."
+		elif [ "$dtype" = "nixos" ]; then
+			echo "Add support tools to your NixOS/Home Manager configuration or use nix profile install."
+		else
+			echo "Install support tools with Homebrew (recommended), distrobox, or uv tool install trash-cli."
+		fi
+		return 1
+	fi
 
 	case $dtype in
 	"macos")
@@ -666,6 +760,10 @@ install_bashrc_support() {
 			printf '%s\n' "No supported Arch package installer (paru, yay, or pacman) found." >&2
 			return 1
 		fi
+		;;
+	"nixos")
+		echo "Add support tools to your NixOS/Home Manager configuration or use nix profile install."
+		return 1
 		;;
 	"slackware")
 		echo "No install support for Slackware"
@@ -825,8 +923,10 @@ if [[ $- == *i* ]] && command -v zoxide >/dev/null 2>&1; then
 fi
 
 path_add_first() {
-	local path_entry
-	for path_entry in "$@"; do
+	local i path_entry
+	local -a entries=("$@")
+	for ((i = ${#entries[@]} - 1; i >= 0; i--)); do
+		path_entry="${entries[i]}"
 		if [ -d "$path_entry" ]; then
 			case ":$PATH:" in
 			*":$path_entry:"*) ;;
@@ -862,6 +962,12 @@ if [ "$_bashrc_os" = "Darwin" ]; then
 fi
 
 export PATH
+
+# Optional machine-specific overrides (preserved across mybash updates)
+if [ -f "$HOME/.bashrc.local" ]; then
+	# shellcheck source=/dev/null
+	. "$HOME/.bashrc.local"
+fi
 
 if [[ $- == *i* ]] && command -v starship >/dev/null 2>&1; then
 	eval "$(starship init bash)"
