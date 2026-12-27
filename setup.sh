@@ -325,7 +325,7 @@ ensure_homebrew_bash_macos() {
 
 	if ! grep -qxF "$brew_bash" /etc/shells; then
 		print_colored "$YELLOW" "Adding $brew_bash to /etc/shells..."
-		printf '%s\n' "$brew_bash" | sudo tee -a /etc/shells >/dev/null
+		printf '%s\n' "$brew_bash" | sudo tee -a /etc/shells >/dev/null || return $?
 	fi
 
 	if [ "${SHELL:-}" != "$brew_bash" ]; then
