@@ -31,6 +31,7 @@ MYBASHDIR="$USER_HOME/.local/share/mybash"
 BREW_BIN=""
 PACKAGER=""
 SUDO_CMD=""
+KEEP_BREW_MANIFEST=0
 
 print_colored() {
 	color=$1
@@ -197,33 +198,73 @@ uninstall_dependencies() {
 
 	print_colored "$YELLOW" "Uninstalling dependencies..."
 	if [ "$PACKAGER" = "brew" ]; then
+		brew_manifest="$MYBASHDIR/installed-brew-formulae"
 		if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+			if [ "$OS_NAME" != Darwin ] && [ -f "$brew_manifest" ]; then
+				KEEP_BREW_MANIFEST=1
+			fi
 			print_colored "$YELLOW" "Skipping Homebrew package removal while running as root; rerun without sudo to uninstall Homebrew packages."
 			return 0
 		fi
 		if [ "$OS_NAME" = Darwin ]; then
 			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship"
+			brew_installed=
+			for formula in $brew_candidates; do
+				if "$BREW_BIN" list --formula "$formula" >/dev/null 2>&1; then
+					brew_installed="${brew_installed:+$brew_installed }$formula"
+				fi
+			done
+			if [ -n "$brew_installed" ]; then
+				# shellcheck disable=SC2086
+				"$BREW_BIN" uninstall --ignore-dependencies $brew_installed || true
+			fi
 		else
-			brew_manifest="$MYBASHDIR/installed-brew-formulae"
 			if [ ! -f "$brew_manifest" ]; then
 				print_colored "$YELLOW" "No mybash Homebrew install record found; skipping Linuxbrew package removal to preserve pre-existing formulae."
 				return 0
 			fi
-			brew_candidates=
-			while IFS= read -r formula; do
-				[ -n "$formula" ] || continue
-				brew_candidates="${brew_candidates:+$brew_candidates }$formula"
-			done <"$brew_manifest"
-		fi
-		brew_installed=
-		for formula in $brew_candidates; do
-			if "$BREW_BIN" list --formula "$formula" >/dev/null 2>&1; then
-				brew_installed="${brew_installed:+$brew_installed }$formula"
+			current_brew_prefix=$("$BREW_BIN" --prefix 2>/dev/null || true)
+			if [ -z "$current_brew_prefix" ]; then
+				KEEP_BREW_MANIFEST=1
+				print_colored "$YELLOW" "Could not determine Homebrew prefix; keeping install record for retry."
+				return 0
 			fi
-		done
-		if [ -n "$brew_installed" ]; then
-			# shellcheck disable=SC2086
-			"$BREW_BIN" uninstall --ignore-dependencies $brew_installed || true
+			tab_char=$(printf '\t')
+			remaining_manifest=$(mktemp)
+			while IFS= read -r line || [ -n "$line" ]; do
+				[ -n "$line" ] || continue
+				case $line in
+				*"$tab_char"*)
+					rec_prefix=${line%%"$tab_char"*}
+					rec_formula=${line#*"$tab_char"}
+					;;
+				*)
+					printf '%s\n' "$line" >>"$remaining_manifest"
+					print_colored "$YELLOW" "Skipping unprefixed Homebrew record '$line' to preserve unrelated installs."
+					continue
+					;;
+				esac
+				if [ -z "$rec_prefix" ] || [ -z "$rec_formula" ]; then
+					continue
+				fi
+				if [ "$rec_prefix" != "$current_brew_prefix" ]; then
+					printf '%s\n' "$line" >>"$remaining_manifest"
+					continue
+				fi
+				if ! "$BREW_BIN" list --formula "$rec_formula" >/dev/null 2>&1; then
+					continue
+				fi
+				if ! "$BREW_BIN" uninstall --ignore-dependencies "$rec_formula"; then
+					printf '%s\n' "$line" >>"$remaining_manifest"
+					print_colored "$YELLOW" "Failed to uninstall Homebrew formula '$rec_formula'; keeping record for retry."
+				fi
+			done <"$brew_manifest"
+			if [ -s "$remaining_manifest" ]; then
+				mv -f "$remaining_manifest" "$brew_manifest"
+				KEEP_BREW_MANIFEST=1
+			else
+				rm -f "$remaining_manifest" "$brew_manifest"
+			fi
 		fi
 	elif [ "$PACKAGER" = "pacman" ]; then
 		pacman_installed=
@@ -360,9 +401,21 @@ restore_terminal_font() {
 
 remove_mybash_data() {
 	if [ -d "$MYBASHDIR" ]; then
-		print_colored "$YELLOW" "Removing mybash data directory..."
-		rm -rf "$MYBASHDIR"
-		print_colored "$GREEN" "mybash data directory removed"
+		if [ "$KEEP_BREW_MANIFEST" -eq 1 ] && [ -f "$MYBASHDIR/installed-brew-formulae" ]; then
+			print_colored "$YELLOW" "Removing mybash data directory while preserving installed-brew-formulae for retry..."
+			for entry in "$MYBASHDIR"/* "$MYBASHDIR"/.*; do
+				[ -e "$entry" ] || [ -L "$entry" ] || continue
+				case $(basename -- "$entry") in
+				. | .. | installed-brew-formulae) continue ;;
+				esac
+				rm -rf "$entry"
+			done
+			print_colored "$YELLOW" "Preserved $MYBASHDIR/installed-brew-formulae."
+		else
+			print_colored "$YELLOW" "Removing mybash data directory..."
+			rm -rf "$MYBASHDIR"
+			print_colored "$GREEN" "mybash data directory removed"
+		fi
 	fi
 }
 

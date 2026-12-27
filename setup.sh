@@ -273,16 +273,20 @@ ensure_homebrew_macos() {
 
 record_installed_brew_formula() {
 	[ "$OS_NAME" = Linux ] || return 0
-	formula=$1
+	brew_prefix=$1
+	formula=$2
+	[ -n "$brew_prefix" ] || return 0
 	manifest="$MYBASHDIR/installed-brew-formulae"
+	record=$(printf '%s\t%s' "$brew_prefix" "$formula")
 	mkdir -p "$MYBASHDIR"
-	if [ ! -f "$manifest" ] || ! grep -qxF "$formula" "$manifest"; then
-		printf '%s\n' "$formula" >>"$manifest"
+	if [ ! -f "$manifest" ] || ! grep -qxF "$record" "$manifest"; then
+		printf '%s\n' "$record" >>"$manifest"
 	fi
 }
 
 brew_install_missing() {
 	brew_bin=$(find_brew 2>/dev/null || echo brew)
+	brew_prefix=$("$brew_bin" --prefix 2>/dev/null || true)
 	brew_missing=
 	for formula in "$@"; do
 		if ! "$brew_bin" list --formula "$formula" >/dev/null 2>&1; then
@@ -294,10 +298,10 @@ brew_install_missing() {
 		brew_rc=0
 		# shellcheck disable=SC2086
 		"$brew_bin" install $brew_missing || brew_rc=$?
-		if [ "$OS_NAME" = Linux ]; then
+		if [ "$OS_NAME" = Linux ] && [ -n "$brew_prefix" ]; then
 			for formula in $brew_missing; do
 				if "$brew_bin" list --formula "$formula" >/dev/null 2>&1; then
-					record_installed_brew_formula "$formula"
+					record_installed_brew_formula "$brew_prefix" "$formula"
 				fi
 			done
 		fi
