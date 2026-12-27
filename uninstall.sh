@@ -1,27 +1,139 @@
-#!/bin/sh -e
+#!/bin/sh
+
+set -eu
+
+OS_NAME=$(uname -s 2>/dev/null || echo unknown)
 
 # Define color codes using tput for better compatibility
-RC=$(tput sgr0)
-RED=$(tput setaf 1)
-YELLOW=$(tput setaf 3)
-GREEN=$(tput setaf 2)
+if command -v tput >/dev/null 2>&1 && [ -t 1 ] && [ -n "${TERM:-}" ]; then
+	RC=$(tput sgr0 2>/dev/null || true)
+	YELLOW=$(tput setaf 3 2>/dev/null || true)
+	GREEN=$(tput setaf 2 2>/dev/null || true)
+else
+	RC=
+	YELLOW=
+	GREEN=
+fi
 
-MYBASHDIR="$HOME/.local/share/mybash"
+resolve_user_home() {
+	if [ -n "${SUDO_USER:-}" ] && command -v getent >/dev/null 2>&1; then
+		resolved_home=$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)
+		if [ -n "$resolved_home" ]; then
+			printf '%s\n' "$resolved_home"
+			return 0
+		fi
+	fi
+	printf '%s\n' "$HOME"
+}
+
+USER_HOME=$(resolve_user_home)
+MYBASHDIR="$USER_HOME/.local/share/mybash"
+BREW_BIN=""
 PACKAGER=""
 SUDO_CMD=""
 
 print_colored() {
 	color=$1
 	message=$2
-	printf "${color}%s${RC}\n" "$message"
+	printf '%s%s%s\n' "$color" "$message" "$RC"
 }
 
 command_exists() {
 	command -v "$1" >/dev/null 2>&1
 }
 
+find_brew() {
+	if command_exists brew; then
+		command -v brew
+	elif [ -x /opt/homebrew/bin/brew ]; then
+		printf '%s\n' /opt/homebrew/bin/brew
+	elif [ -x /usr/local/bin/brew ]; then
+		printf '%s\n' /usr/local/bin/brew
+	elif [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+		printf '%s\n' /home/linuxbrew/.linuxbrew/bin/brew
+	elif [ -x "$USER_HOME/.linuxbrew/bin/brew" ]; then
+		printf '%s\n' "$USER_HOME/.linuxbrew/bin/brew"
+	else
+		return 1
+	fi
+}
+
+os_release_value() {
+	[ -r /etc/os-release ] || return 1
+	(
+		ID=
+		ID_LIKE=
+		VARIANT_ID=
+		# shellcheck source=/dev/null
+		. /etc/os-release
+		case $1 in
+		ID) printf '%s\n' "$ID" ;;
+		ID_LIKE) printf '%s\n' "$ID_LIKE" ;;
+		VARIANT_ID) printf '%s\n' "$VARIANT_ID" ;;
+		esac
+	)
+}
+
+is_mount_ro() {
+	target_mount=$1
+	[ -r /proc/mounts ] || return 1
+	awk -v target="$target_mount" '
+		$2 == target {
+			split($4, opts, ",")
+			for (i in opts) {
+				if (opts[i] == "ro") {
+					found = 1
+				}
+			}
+		}
+		END { exit(found ? 0 : 1) }
+	' /proc/mounts
+}
+
+is_immutable_linux() {
+	[ "$OS_NAME" = Linux ] || return 1
+
+	os_id=$(os_release_value ID 2>/dev/null || true)
+	os_variant=$(os_release_value VARIANT_ID 2>/dev/null || true)
+
+	case $os_id in
+	steamos | nixos | chimeraos | bazzite | bluefin | aurora | silverblue | kinoite | opensuse-microos | opensuse-aeon | opensuse-kalpa | vanilla)
+		return 0
+		;;
+	esac
+
+	case $os_variant in
+	silverblue | kinoite | sway-atomic | budgie-atomic | cosmic-atomic | coreos | iot | steamdeck)
+		return 0
+		;;
+	esac
+
+	if [ -e /run/ostree-booted ] || [ -e /usr/bin/steamos-readonly ] || command_exists transactional-update || command_exists abroot; then
+		return 0
+	fi
+
+	if is_mount_ro / || is_mount_ro /usr; then
+		return 0
+	fi
+
+	return 1
+}
+
 determine_package_manager() {
-	PACKAGEMANAGER='brew nala apt dnf yum pacman zypper emerge xbps-install nix-env'
+	BREW_BIN=$(find_brew 2>/dev/null || true)
+	if [ -n "$BREW_BIN" ]; then
+		PACKAGER="brew"
+		printf "Using brew (%s)\n" "$BREW_BIN"
+		return 0
+	fi
+
+	if is_immutable_linux; then
+		print_colored "$YELLOW" "Immutable Linux detected without Homebrew; skipping system package removal."
+		PACKAGER=""
+		return 0
+	fi
+
+	PACKAGEMANAGER='nala apt-get apt dnf yum pacman zypper emerge xbps-install nix-env'
 	for pgm in ${PACKAGEMANAGER}; do
 		if command_exists "$pgm"; then
 			PACKAGER="$pgm"
@@ -31,8 +143,7 @@ determine_package_manager() {
 	done
 
 	if [ -z "$PACKAGER" ]; then
-		print_colored "$RED" "Can't find a supported package manager"
-		exit 1
+		print_colored "$YELLOW" "Can't find a supported package manager; skipping dependency removal."
 	fi
 }
 
@@ -57,11 +168,34 @@ run_privileged() {
 }
 
 uninstall_dependencies() {
+	if [ -z "$PACKAGER" ]; then
+		return 0
+	fi
+
+	if [ "$PACKAGER" != "brew" ] && is_immutable_linux; then
+		print_colored "$YELLOW" "Immutable Linux detected; skipping system package removal."
+		return 0
+	fi
+
 	set -- bash-completion tree multitail fastfetch neovim trash-cli
 
 	print_colored "$YELLOW" "Uninstalling dependencies..."
 	if [ "$PACKAGER" = "brew" ]; then
-		brew uninstall --ignore-dependencies bash-completion bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship || true
+		if [ "$OS_NAME" = Darwin ]; then
+			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship"
+		else
+			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash-cli fzf zoxide starship"
+		fi
+		brew_installed=
+		for formula in $brew_candidates; do
+			if "$BREW_BIN" list --formula "$formula" >/dev/null 2>&1; then
+				brew_installed="${brew_installed:+$brew_installed }$formula"
+			fi
+		done
+		if [ -n "$brew_installed" ]; then
+			# shellcheck disable=SC2086
+			"$BREW_BIN" uninstall --ignore-dependencies $brew_installed || true
+		fi
 	elif [ "$PACKAGER" = "pacman" ]; then
 		if command_exists yay; then
 			yay -Rns --noconfirm "$@"
@@ -70,14 +204,14 @@ uninstall_dependencies() {
 		else
 			run_privileged pacman -Rns --noconfirm "$@"
 		fi
-	elif [ "$PACKAGER" = "nala" ] || [ "$PACKAGER" = "apt" ]; then
+	elif [ "$PACKAGER" = "nala" ] || [ "$PACKAGER" = "apt" ] || [ "$PACKAGER" = "apt-get" ]; then
 		run_privileged "$PACKAGER" purge -y "$@"
 	elif [ "$PACKAGER" = "emerge" ]; then
 		run_privileged "$PACKAGER" --deselect app-shells/bash-completion app-text/tree app-text/multitail app-misc/fastfetch app-editors/neovim app-misc/trash-cli
 	elif [ "$PACKAGER" = "xbps-install" ]; then
 		run_privileged xbps-remove -Ry "$@"
 	elif [ "$PACKAGER" = "nix-env" ]; then
-		run_privileged "$PACKAGER" -e "$@"
+		nix-env -e "$@" || print_colored "$YELLOW" "nix-env removal skipped or failed."
 	elif [ "$PACKAGER" = "dnf" ] || [ "$PACKAGER" = "yum" ]; then
 		run_privileged "$PACKAGER" remove -y "$@"
 	else
@@ -87,8 +221,8 @@ uninstall_dependencies() {
 
 uninstall_font() {
 	for FONT_DIR in \
-		"$HOME/.local/share/fonts/JetBrainsMonoNerdFont" \
-		"$HOME/.local/share/fonts/MesloLGS Nerd Font Mono"; do
+		"$USER_HOME/.local/share/fonts/JetBrainsMonoNerdFont" \
+		"$USER_HOME/.local/share/fonts/MesloLGS Nerd Font Mono"; do
 		if [ -d "$FONT_DIR" ]; then
 			print_colored "$YELLOW" "Removing font directory: $FONT_DIR"
 			rm -rf "$FONT_DIR"
@@ -100,35 +234,21 @@ uninstall_font() {
 }
 
 uninstall_starship_and_fzf() {
-	if command_exists starship; then
-		print_colored "$YELLOW" "Uninstalling Starship..."
-		run_privileged rm -f "$(command -v starship)"
+	if [ -f "$USER_HOME/.local/bin/starship" ] || [ -L "$USER_HOME/.local/bin/starship" ]; then
+		print_colored "$YELLOW" "Uninstalling Starship from $USER_HOME/.local/bin/starship..."
+		rm -f "$USER_HOME/.local/bin/starship"
 		print_colored "$GREEN" "Starship uninstalled"
 	fi
 
-	if [ -d "$HOME/.fzf" ]; then
+	if [ -d "$USER_HOME/.fzf" ]; then
 		print_colored "$YELLOW" "Uninstalling fzf..."
-		"$HOME/.fzf/uninstall"
-		rm -rf "$HOME/.fzf"
+		"$USER_HOME/.fzf/uninstall" || true
+		rm -rf "$USER_HOME/.fzf"
 		print_colored "$GREEN" "fzf uninstalled"
 	fi
 }
 
-uninstall_zoxide() {
-	if command_exists zoxide; then
-		print_colored "$YELLOW" "Uninstalling Zoxide..."
-		run_privileged rm -f "$(command -v zoxide)"
-		print_colored "$GREEN" "Zoxide uninstalled"
-	fi
-}
-
 remove_configs() {
-	if command_exists getent; then
-		USER_HOME=$(getent passwd "${SUDO_USER:-$USER}" | cut -d: -f6)
-	else
-		USER_HOME=${HOME}
-	fi
-
 	print_colored "$YELLOW" "Removing configuration files..."
 
 	# Remove the managed .bashrc symlink and restore the newest timestamped backup.
@@ -229,11 +349,12 @@ done
 # Main execution
 if [ "$KEEP_DEPS" -eq 0 ]; then
 	determine_package_manager
-	determine_sudo_command
+	if [ -n "$PACKAGER" ] && [ "$PACKAGER" != "brew" ] && [ "$PACKAGER" != "nix-env" ]; then
+		determine_sudo_command
+	fi
 	uninstall_dependencies
 	uninstall_font
 	uninstall_starship_and_fzf
-	uninstall_zoxide
 else
 	print_colored "$YELLOW" "Keeping installed software and fonts."
 fi
