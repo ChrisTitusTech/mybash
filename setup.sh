@@ -265,7 +265,7 @@ ensure_homebrew_macos() {
 		return 1
 	fi
 
-	brew_prefix=$("$brew_path" --prefix)
+	brew_prefix=$("$brew_path" --prefix) || return $?
 	PATH="$brew_prefix/bin:$brew_prefix/sbin:$PATH"
 	export PATH
 	hash -r 2>/dev/null || true
@@ -314,8 +314,8 @@ install_dependencies_macos() {
 ensure_homebrew_bash_macos() {
 	[ "$OS_NAME" = Darwin ] || return 0
 
-	ensure_homebrew_macos
-	brew_prefix=$(brew --prefix)
+	ensure_homebrew_macos || return $?
+	brew_prefix=$(brew --prefix) || return $?
 	brew_bash="$brew_prefix/bin/bash"
 
 	if [ ! -x "$brew_bash" ]; then
@@ -681,7 +681,9 @@ install_configs() {
 	if [ "$had_custom_bashrc" -eq 1 ]; then
 		print_colored "$YELLOW" "Move any host-specific entries from your ~/.bashrc backup into ~/.bashrc.local to keep them across updates."
 	fi
-	ensure_homebrew_bash_macos
+	if ! ensure_homebrew_bash_macos; then
+		print_colored "$YELLOW" "Skipping default shell switch to Homebrew Bash."
+	fi
 	ensure_bash_profile_brew_shellenv
 	ensure_bash_profile_sources_bashrc
 }
