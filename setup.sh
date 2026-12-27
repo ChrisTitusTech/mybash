@@ -271,6 +271,16 @@ ensure_homebrew_macos() {
 	hash -r 2>/dev/null || true
 }
 
+record_installed_brew_formula() {
+	[ "$OS_NAME" = Linux ] || return 0
+	formula=$1
+	manifest="$MYBASHDIR/installed-brew-formulae"
+	mkdir -p "$MYBASHDIR"
+	if [ ! -f "$manifest" ] || ! grep -qxF "$formula" "$manifest"; then
+		printf '%s\n' "$formula" >>"$manifest"
+	fi
+}
+
 brew_install_missing() {
 	brew_bin=$(find_brew 2>/dev/null || echo brew)
 	brew_missing=
@@ -281,8 +291,17 @@ brew_install_missing() {
 	done
 
 	if [ -n "$brew_missing" ]; then
+		brew_rc=0
 		# shellcheck disable=SC2086
-		"$brew_bin" install $brew_missing
+		"$brew_bin" install $brew_missing || brew_rc=$?
+		if [ "$OS_NAME" = Linux ]; then
+			for formula in $brew_missing; do
+				if "$brew_bin" list --formula "$formula" >/dev/null 2>&1; then
+					record_installed_brew_formula "$formula"
+				fi
+			done
+		fi
+		return "$brew_rc"
 	fi
 }
 
@@ -452,8 +471,8 @@ install_starship_linux() {
 		return 0
 	fi
 
-	if ! command_exists curl; then
-		print_colored "$YELLOW" "curl not found; skipping Starship installation."
+	if ! command_exists curl || ! command_exists tar; then
+		print_colored "$YELLOW" "curl or tar not found; skipping Starship installation."
 		return 0
 	fi
 

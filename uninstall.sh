@@ -204,7 +204,16 @@ uninstall_dependencies() {
 		if [ "$OS_NAME" = Darwin ]; then
 			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash fzf zoxide starship"
 		else
-			brew_candidates="bash-completion bash-completion@2 tree multitail fastfetch neovim trash-cli fzf zoxide starship"
+			brew_manifest="$MYBASHDIR/installed-brew-formulae"
+			if [ ! -f "$brew_manifest" ]; then
+				print_colored "$YELLOW" "No mybash Homebrew install record found; skipping Linuxbrew package removal to preserve pre-existing formulae."
+				return 0
+			fi
+			brew_candidates=
+			while IFS= read -r formula; do
+				[ -n "$formula" ] || continue
+				brew_candidates="${brew_candidates:+$brew_candidates }$formula"
+			done <"$brew_manifest"
 		fi
 		brew_installed=
 		for formula in $brew_candidates; do
@@ -217,12 +226,23 @@ uninstall_dependencies() {
 			"$BREW_BIN" uninstall --ignore-dependencies $brew_installed || true
 		fi
 	elif [ "$PACKAGER" = "pacman" ]; then
-		if command_exists yay; then
-			yay -Rns --noconfirm "$@"
+		pacman_installed=
+		for pkg in "$@"; do
+			if pacman -Q "$pkg" >/dev/null 2>&1; then
+				pacman_installed="${pacman_installed:+$pacman_installed }$pkg"
+			fi
+		done
+		if [ -z "$pacman_installed" ]; then
+			print_colored "$YELLOW" "No listed packages are installed via pacman; skipping pacman removal."
+		elif command_exists yay; then
+			# shellcheck disable=SC2086
+			yay -Rns --noconfirm $pacman_installed || print_colored "$YELLOW" "yay removal failed; continuing with configuration cleanup."
 		elif command_exists paru; then
-			paru -Rns --noconfirm "$@"
+			# shellcheck disable=SC2086
+			paru -Rns --noconfirm $pacman_installed || print_colored "$YELLOW" "paru removal failed; continuing with configuration cleanup."
 		else
-			run_privileged pacman -Rns --noconfirm "$@"
+			# shellcheck disable=SC2086
+			run_privileged pacman -Rns --noconfirm $pacman_installed || print_colored "$YELLOW" "pacman removal failed; continuing with configuration cleanup."
 		fi
 	elif [ "$PACKAGER" = "nala" ] || [ "$PACKAGER" = "apt" ] || [ "$PACKAGER" = "apt-get" ]; then
 		run_privileged "$PACKAGER" purge -y "$@"
